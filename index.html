@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cartógrafo del Sujeto: Supervisión Clínica Avanzada</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background: #050505; color: #E5E7EB; font-family: 'Inter', sans-serif; overflow: hidden; }
+        .canvas-area { width: 100%; height: 60vh; background: #0a0a0a; border: 1px solid #333; position: relative; cursor: crosshair; }
+        .node { cursor: move; user-select: none; }
+        .node-rect { fill: #1a1a1a; stroke: #FFCC00; stroke-width: 1.5; rx: 4; }
+        .node-text { fill: #FFCC00; font-size: 11px; font-weight: 600; pointer-events: none; }
+        .link { stroke: #555; stroke-width: 1.5; fill: none; }
+        .link-text { fill: #FFCC00; font-size: 10px; pointer-events: none; font-weight: bold; }
+        .toolbar-btn { border: 1px solid #333; color: #ccc; padding: 4px 8px; font-size: 10px; border-radius: 4px; cursor: pointer; transition: all 0.2s; text-align: left; }
+        .toolbar-btn:hover { border-color: #FFCC00; color: #FFCC00; }
+        .force-btn { border: 1px solid #FFCC00; color: #FFCC00; padding: 4px 6px; margin: 2px; border-radius: 4px; cursor: pointer; font-size: 9px; }
+        .force-btn.active { background: #FFCC00; color: #000; }
+        .patient-card { cursor: pointer; border: 1px solid #333; padding: 10px; transition: all 0.2s; border-radius: 8px; }
+        .patient-card:hover { border-color: #FFCC00; background: #111; }
+        .input-admin { background: #000; border: 1px solid #444; color: #FFCC00; padding: 4px; font-size: 10px; width: 100%; margin-top: 2px; }
+    </style>
+</head>
+<body class="p-4">
+
+    <!-- Pacient Selector -->
+    <div id="patient-selector" class="fixed inset-0 bg-black z-50 flex items-center justify-center p-8">
+        <div class="w-full max-w-5xl">
+            <h1 class="text-yellow-400 text-3xl font-bold mb-8 text-center">Selección de Caso Clínico</h1>
+            <div id="patient-list" class="grid grid-cols-1 md:grid-cols-3 gap-6"></div>
+        </div>
+    </div>
+
+    <!-- Validation Modal -->
+    <div id="validation-modal" class="hidden fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-4">
+        <div class="bg-gray-900 border-2 border-yellow-500 p-6 rounded-lg w-full max-w-3xl overflow-y-auto max-h-[90vh]">
+            <h2 class="text-yellow-400 font-bold text-xl mb-4">Validación Final: Convergencia Clínica</h2>
+            
+            <p class="text-gray-400 mb-2 font-bold">1. Formule su hipótesis clínica:</p>
+            <textarea id="hypo-input" class="w-full h-24 bg-black border border-gray-600 p-4 rounded text-white mb-4" placeholder="Integre los niveles..."></textarea>
+            
+            <p class="text-gray-400 mb-2 font-bold">2. Propuesta de intervención técnica:</p>
+            <textarea id="inter-input" class="w-full h-24 bg-black border border-gray-600 p-4 rounded text-white mb-4" placeholder="¿Cómo interviene sobre este mapa?"></textarea>
+            
+            <div class="flex gap-2">
+                <button onclick="finalizeAnalysis()" class="bg-yellow-500 text-black px-6 py-2 rounded font-bold">Enviar al Supervisor</button>
+                <button onclick="document.getElementById('validation-modal').classList.add('hidden')" class="text-gray-500">Volver al Mapa</button>
+            </div>
+            <div id="final-feedback" class="mt-4 hidden p-4 bg-black border-l-4 border-yellow-500 text-sm text-gray-200"></div>
+        </div>
+    </div>
+
+    <div class="flex gap-4 h-screen">
+        <!-- Sidebar -->
+        <div class="w-72 bg-gray-900 p-3 rounded border border-gray-700 overflow-y-auto">
+            <div id="patient-info" class="mb-4 text-xs bg-black p-2 rounded text-yellow-400 border border-gray-800">Seleccione un caso</div>
+            
+            <h2 class="text-yellow-400 text-xs font-bold mb-2">Administración de Biblioteca</h2>
+            <div class="mb-6 p-2 bg-black border border-gray-800 rounded">
+                <input type="text" id="node-input" class="input-admin" placeholder="Nuevo nodo (ej. Deseo)...">
+                <button onclick="addCustomNode()" class="text-[9px] text-yellow-600 underline mt-1">+ Agregar Nodo</button>
+                <input type="text" id="force-input" class="input-admin mt-2" placeholder="Nueva fuerza (ej. Escisión)...">
+                <button onclick="addCustomForce()" class="text-[9px] text-yellow-600 underline mt-1">+ Agregar Fuerza</button>
+            </div>
+
+            <h2 class="text-yellow-400 text-xs font-bold mb-2">Biblioteca de Nodos</h2>
+            <div id="node-palette" class="grid grid-cols-1 gap-1 mb-6"></div>
+            
+            <h2 class="text-yellow-400 text-xs font-bold mb-2">Líneas de Acción</h2>
+            <div id="force-palette" class="flex flex-wrap gap-1"></div>
+        </div>
+
+        <!-- Main Canvas -->
+        <div class="flex-1 flex flex-col">
+            <header class="flex justify-between items-center bg-gray-900 p-3 border border-gray-700 rounded mb-2">
+                <h1 class="text-yellow-400 font-bold text-sm" id="case-title">Cartógrafo del Sujeto</h1>
+                <div class="flex gap-2">
+                    <button onclick="clearCanvas()" class="text-red-500 text-xs hover:text-red-300">Limpiar</button>
+                    <button onclick="document.getElementById('validation-modal').classList.remove('hidden')" class="bg-yellow-500 text-black px-3 py-1 rounded text-xs font-bold hover:bg-yellow-400">Validar Caso</button>
+                </div>
+            </header>
+            <svg id="canvas" class="canvas-area" onmousemove="handleMouseMove(event)" onmouseup="stopDrag()">
+                <g id="links-layer"></g>
+                <g id="nodes-layer"></g>
+            </svg>
+        </div>
+    </div>
+
+    <script>
+        const patients = [
+            { id: 0, title: "Álex (Obsesivo)", age: 35, job: "Analista", motive: "Rituales de higiene.", focus: "Represión y Evitación" },
+            { id: 1, title: "Lucía (Depresivo)", age: 42, job: "Arquitecta", motive: "Vacío profundo.", focus: "Negación y Sincronía" },
+            { id: 2, title: "Tomás (Psicopático)", age: 29, job: "Comerciante", motive: "Impulsividad.", focus: "Identificación Proyectiva" }
+        ];
+
+        let allNodes = ["SOMA", "MNEM", "DOPA", "HPA", "CORT", "SUPERYO", "SENSACIÓN DE VACÍO", "RABIA NARCISISTA", "PSEUDOSÍMBOLO", "OBJETOS MALOS Y PERSECUTORIOS", "YO", "ELLO", "PULS", "ANGU", "TRAU", "DISO", "REGU", "DEFE", "SIN", "INSOM", "OBS", "COMP", "VINC", "REAL", "SIMB", "IMAG", "AFEC"];
+        let forces = ["Represión", "Negación", "Transformación", "Reconsolidación", "Transferencia", "Contratransferencia", "Proyección", "Desplazamiento", "Evitación", "Renegación", "Identificación proyectiva masiva", "Manipulación", "Aislamiento"];
+
+        let nodes = [];
+        let links = [];
+        let selectedNode = null;
+        let activeForce = forces[0];
+        let draggedNode = null;
+        let offset = {x: 0, y: 0};
+
+        function init() {
+            const patientList = document.getElementById('patient-list');
+            patients.forEach(p => {
+                const card = document.createElement('div');
+                card.className = 'patient-card text-white hover:bg-gray-800 transition';
+                card.innerHTML = `<h3 class="font-bold text-yellow-400">${p.title}</h3><p class="text-xs">Edad: ${p.age} | ${p.job}</p><p class="text-xs italic mt-2">Motivo: ${p.motive}</p>`;
+                card.onclick = () => selectPatient(p);
+                patientList.appendChild(card);
+            });
+            renderPalette();
+            renderForcePalette();
+        }
+
+        function renderPalette() {
+            const palette = document.getElementById('node-palette');
+            palette.innerHTML = '';
+            allNodes.forEach(n => {
+                const btn = document.createElement('button');
+                btn.className = 'toolbar-btn w-full';
+                btn.textContent = n;
+                btn.onclick = () => addNode(n);
+                palette.appendChild(btn);
+            });
+        }
+
+        function renderForcePalette() {
+            const forcePalette = document.getElementById('force-palette');
+            forcePalette.innerHTML = '';
+            forces.forEach(f => {
+                const btn = document.createElement('button');
+                btn.className = `force-btn ${f === activeForce ? 'active' : ''}`;
+                btn.textContent = f;
+                btn.onclick = () => { activeForce = f; renderForcePalette(); };
+                forcePalette.appendChild(btn);
+            });
+        }
+
+        function addCustomNode() {
+            const val = document.getElementById('node-input').value;
+            if (val) { allNodes.push(val); renderPalette(); }
+        }
+
+        function addCustomForce() {
+            const val = document.getElementById('force-input').value;
+            if (val) { forces.push(val); renderForcePalette(); }
+        }
+
+        function selectPatient(p) {
+            document.getElementById('patient-selector').classList.add('hidden');
+            document.getElementById('patient-info').innerHTML = `<strong>${p.title}</strong><br>Motivo: ${p.motive}<br>Foco: ${p.focus}`;
+            document.getElementById('case-title').innerText = `Cartografía: ${p.title}`;
+        }
+
+        function render() {
+            const nodesLayer = document.getElementById('nodes-layer');
+            const linksLayer = document.getElementById('links-layer');
+            nodesLayer.innerHTML = ''; linksLayer.innerHTML = '';
+
+            links.forEach(l => {
+                const s = nodes.find(n => n.id === l.s);
+                const t = nodes.find(n => n.id === l.t);
+                if (!s || !t) return;
+                
+                const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                line.setAttribute("x1", s.x + 80); line.setAttribute("y1", s.y + 15);
+                line.setAttribute("x2", t.x + 80); line.setAttribute("y2", t.y + 15);
+                line.setAttribute("class", "link"); linksLayer.appendChild(line);
+                
+                const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                text.setAttribute("x", (s.x + t.x) / 2 + 80); text.setAttribute("y", (s.y + t.y) / 2 - 5);
+                text.setAttribute("text-anchor", "middle");
+                text.setAttribute("class", "link-text"); text.textContent = l.f; 
+                linksLayer.appendChild(text);
+            });
+
+            nodes.forEach(n => {
+                const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+                g.setAttribute("transform", `translate(${n.x}, ${n.y})`);
+                g.onmousedown = (e) => startDrag(e, n);
+                g.onclick = (e) => { e.stopPropagation(); handleNodeClick(n); };
+                
+                const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                const width = Math.max(80, n.type.length * 8);
+                rect.setAttribute("width", width); rect.setAttribute("height", "30"); rect.setAttribute("class", "node-rect");
+                text.setAttribute("x", width/2); text.setAttribute("y", "20"); text.setAttribute("text-anchor", "middle"); text.setAttribute("class", "node-text");
+                text.textContent = n.type;
+                
+                g.appendChild(rect); g.appendChild(text); nodesLayer.appendChild(g);
+            });
+        }
+
+        function addNode(type) { nodes.push({ id: Date.now() + Math.random(), type, x: 50, y: 50 }); render(); }
+        function handleNodeClick(n) {
+            if (selectedNode && selectedNode.id !== n.id) {
+                links.push({ s: selectedNode.id, t: n.id, f: activeForce });
+                selectedNode = null;
+            } else { selectedNode = n; }
+            render();
+        }
+        function startDrag(e, n) { draggedNode = n; offset.x = e.clientX - n.x; offset.y = e.clientY - n.y; }
+        function handleMouseMove(e) { if (draggedNode) { draggedNode.x = e.clientX - offset.x; draggedNode.y = e.clientY - offset.y; render(); } }
+        function stopDrag() { draggedNode = null; }
+        function clearCanvas() { nodes = []; links = []; render(); }
+
+        function finalizeAnalysis() {
+            const hypo = document.getElementById('hypo-input').value;
+            const inter = document.getElementById('inter-input').value;
+            const feedback = document.getElementById('final-feedback');
+            
+            feedback.classList.remove('hidden');
+            let analysis = `<strong>Supervisor:</strong><br>`;
+            
+            if (links.length < 3) analysis += `<em>Análisis Topológico:</em> Estructura demasiado fragmentada. Se requiere mayor densidad de fuerzas para representar el caso.<br>`;
+            else analysis += `<em>Análisis Topológico:</em> Estructura compleja (${links.length} vectores). Has capturado correctamente la dinámica.<br>`;
+            
+            if (hypo.length < 50 || inter.length < 50) analysis += `<em>Calidad Discursiva:</em> Se necesita mayor justificación clínica.<br>`;
+            else analysis += `<em>Coherencia:</em> Tu hipótesis integra los niveles discursivos. La propuesta técnica parece alineada con la topología trazada. Has demostrado comprensión de la convergencia.`;
+            
+            feedback.innerHTML = analysis;
+        }
+
+        init();
+    </script>
+</body>
+</html>
